@@ -620,7 +620,7 @@ class ZipInfo:
             extra = extra[ln+4:]
 
     @classmethod
-    def from_file(cls, filename, arcname=None, *, strict_timestamps=True):
+    def from_file(cls, filename, arcname=None, *, strict_timestamps=True, ignore_mtime=False):
         """Construct an appropriate ZipInfo for a file on the filesystem.
 
         filename should be the path to a file or directory on the
@@ -636,7 +636,7 @@ class ZipInfo:
         isdir = stat.S_ISDIR(st.st_mode)
         mtime = time.localtime(st.st_mtime)
         date_time = mtime[0:6]
-        if not strict_timestamps and date_time[0] < 1980:
+        if ignore_mtime or (not strict_timestamps and date_time[0] < 1980):
             date_time = (1980, 1, 1, 0, 0, 0)
         elif not strict_timestamps and date_time[0] > 2107:
             date_time = (2107, 12, 31, 23, 59, 59)
@@ -1972,7 +1972,7 @@ class ZipFile:
                                    " would require ZIP64 extensions")
 
     def write(self, filename, arcname=None,
-              compress_type=None, compresslevel=None):
+              compress_type=None, compresslevel=None, ignore_mtime=False):
         """Put the bytes from filename into the archive under the name
         arcname."""
         if not self.fp:
@@ -1984,7 +1984,7 @@ class ZipFile:
             )
 
         zinfo = ZipInfo.from_file(filename, arcname,
-                                  strict_timestamps=self._strict_timestamps)
+                                  strict_timestamps=self._strict_timestamps, ignore_mtime=ignore_mtime)
 
         if zinfo.is_dir():
             zinfo.compress_size = 0

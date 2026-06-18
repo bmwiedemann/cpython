@@ -164,7 +164,7 @@ def create_archive(source, target=None, interpreter=None, main=None,
                        zipfile.ZIP_STORED)
         with zipfile.ZipFile(fd, 'w', compression=compression) as z:
             for path, relative_path in files_to_add.items():
-                z.write(path, relative_path.as_posix())
+                z.write(path, relative_path.as_posix(), ignore_mtime=True)
             if main_py:
                 z.writestr('__main__.py', main_py.encode('utf-8'))
 
