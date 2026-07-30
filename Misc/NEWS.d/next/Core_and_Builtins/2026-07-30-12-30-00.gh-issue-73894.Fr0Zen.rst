@@ -1,0 +1,6 @@
+Stop the compiled form of a ``frozenset`` constant from depending on what an
+earlier, unrelated compilation in the same process happened to intern.  Equal
+``frozenset`` constants are merged into a single object by the compiler, and
+that sharing is recorded in ``.pyc`` files, so losing it made compiling the
+same source produce different bytes.  Most visible in the free-threaded build,
+which interns every string constant.

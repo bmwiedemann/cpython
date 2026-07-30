@@ -200,9 +200,16 @@ intern_constants(PyObject *tuple, int *modified)
                 _PyUnicode_InternMortal(interp, &v);
                 if (w != v) {
                     PyTuple_SET_ITEM(tuple, i, v);
-                    if (modified) {
-                        *modified = 1;
-                    }
+                }
+                /* Report the interning even when it handed back the very
+                   object that was passed in.  The callers that look at
+                   *modified use it to decide whether to rebuild an immutable
+                   constant, and that decision has to follow from the constant
+                   alone: whether interning replaces an object depends on
+                   whether an equal string was already interned by an earlier,
+                   unrelated compilation in the same process. */
+                if (modified) {
+                    *modified = 1;
                 }
             }
         }
