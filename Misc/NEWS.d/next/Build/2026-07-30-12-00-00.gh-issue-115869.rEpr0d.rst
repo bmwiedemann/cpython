@@ -1,0 +1,2 @@
+Stop the temporary build directory from leaking into the disassembly comments
+of ``jit_stencils.h``, which made JIT-enabled builds unreproducible.
