@@ -314,6 +314,7 @@ w_ref(PyObject *v, char *flag, WFILE *p)
     if (p->version < 3 || p->hashtable == NULL)
         return 0; /* not writing object references */
 
+#ifndef Py_GIL_DISABLED
     /* If it has only one reference, it definitely isn't shared.
      * But we use TYPE_REF always for interned string, to PYC file stable
      * as possible.
@@ -322,6 +323,19 @@ w_ref(PyObject *v, char *flag, WFILE *p)
             !(PyUnicode_CheckExact(v) && PyUnicode_CHECK_INTERNED(v))) {
         return 0;
     }
+#else
+    /* Py_REFCNT() is not a usable stand-in for "nothing else can reach this"
+     * in the free-threaded build: code objects are given a deferred reference
+     * count, so one the compiler built and then discarded -- for an
+     * unreachable block, say -- is not released when its last reference goes
+     * away, but survives until the next cyclic GC.  Any constant the compiler
+     * shared between such a code object and a live one therefore has a
+     * reference count of 2 or of 1 depending only on whether a collection has
+     * happened yet, which would put GC timing into the output.  Register every
+     * object instead: that costs an entry in the reference table, but not a
+     * single byte in the stream.
+     */
+#endif
 
     entry = _Py_hashtable_get_entry(p->hashtable, v);
     if (entry != NULL) {

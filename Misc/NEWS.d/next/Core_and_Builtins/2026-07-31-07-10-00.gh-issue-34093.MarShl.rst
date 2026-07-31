@@ -1,0 +1,4 @@
+Stop ``marshal`` output in the free-threaded build from depending on when the
+cyclic garbage collector last ran.  ``Py_REFCNT()`` was used to decide whether
+an object needs a reference-table entry, but it is not a reliable liveness
+signal in that build, so ``.pyc`` files were not reproducible.
