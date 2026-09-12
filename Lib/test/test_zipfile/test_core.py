@@ -26,11 +26,11 @@ from test.support import script_helper
 from test.support import (
     findfile, requires_zlib, requires_bz2, requires_lzma,
     requires_zstd, captured_stdout, captured_stderr, requires_subprocess,
-    cpython_only, gc_collect
+    cpython_only, gc_collect, run_with_tz
 )
 from test.support.os_helper import (
     TESTFN, unlink, rmtree, temp_dir, temp_cwd, fd_count, FakePath,
-    with_source_date_epoch, without_source_date_epoch,
+    with_source_date_epoch, without_source_date_epoch, EnvironmentVarGuard,
 )
 from test.support.import_helper import ensure_lazy_imports
 from test.support.warnings_helper import (
@@ -649,6 +649,8 @@ class StoredTestsWithSourceFile(AbstractTestsWithSourceFile,
             zinfo = zipfp.getinfo(TESTFN)
             self.assertEqual(zinfo.date_time, (1980, 1, 1, 0, 0, 0))
 
+    # SOURCE_DATE_EPOCH would clamp the mtime below back into range.
+    @without_source_date_epoch
     def test_add_file_after_2107(self):
         # Set atime and mtime to 2108-12-30
         ts = 4386268800
@@ -3996,6 +3998,11 @@ class OverwriteTests(archiver_tests.OverwriteTests, unittest.TestCase):
 
 
 class OtherTests(unittest.TestCase):
+    # 1735716000 is 2025-01-01 07:20:00 UTC.  An even number of seconds
+    # avoids the 2 second resolution of the timestamps stored in a ZIP file.
+    SOURCE_DATE_EPOCH = 1735716000
+    SOURCE_DATE_EPOCH_UTC = (2025, 1, 1, 7, 20, 0)
+
     def test_open_via_zip_info(self):
         # Create the ZIP archive
         with zipfile.ZipFile(TESTFN2, "w", zipfile.ZIP_STORED) as zipfp:
@@ -4041,6 +4048,179 @@ class OtherTests(unittest.TestCase):
         with zipfile.ZipFile(TESTFN, "r") as zf:
             zip_info = zf.getinfo("test_no_source_date_epoch.txt")
             self.assertTimestampAlmostEqual(time.localtime(), zip_info.date_time, tolerance=2)
+
+    @with_source_date_epoch(epoch=SOURCE_DATE_EPOCH)
+    def test_write_file_with_source_date_epoch(self):
+        # A file newer than SOURCE_DATE_EPOCH is clamped down to it.
+        with open(TESTFN, "wb") as f:
+            f.write(b"Testing SOURCE_DATE_EPOCH")
+        os.utime(TESTFN, (1767225600, 1767225600))  # 2026-01-01 UTC
+
+        with zipfile.ZipFile(TESTFN2, "w") as zf:
+            zf.write(TESTFN, "newer.txt")
+
+        with zipfile.ZipFile(TESTFN2, "r") as zf:
+            zinfo = zf.getinfo("newer.txt")
+            self.assertEqual(zinfo.date_time, self.SOURCE_DATE_EPOCH_UTC)
+
+    # A non-UTC time zone is required: the point of the test is that the
+    # timestamp is *not* the one SOURCE_DATE_EPOCH would have forced, and
+    # that it is computed in UTC rather than in local time.
+    @run_with_tz('JST-9')
+    @with_source_date_epoch(epoch=SOURCE_DATE_EPOCH)
+    def test_write_older_file_with_source_date_epoch(self):
+        # A file older than SOURCE_DATE_EPOCH keeps its own timestamp.
+        with open(TESTFN, "wb") as f:
+            f.write(b"Testing SOURCE_DATE_EPOCH")
+        os.utime(TESTFN, (1704067200, 1704067200))  # 2024-01-01 UTC
+
+        with zipfile.ZipFile(TESTFN2, "w") as zf:
+            zf.write(TESTFN, "older.txt")
+
+        with zipfile.ZipFile(TESTFN2, "r") as zf:
+            zinfo = zf.getinfo("older.txt")
+            self.assertEqual(zinfo.date_time, (2024, 1, 1, 0, 0, 0))
+
+    @with_source_date_epoch(epoch=SOURCE_DATE_EPOCH)
+    def test_write_dir_with_source_date_epoch(self):
+        with temp_dir() as parent:
+            dirname = os.path.join(parent, "subdir")
+            os.mkdir(dirname)
+            os.utime(dirname, (1767225600, 1767225600))  # 2026-01-01 UTC
+
+            with zipfile.ZipFile(TESTFN2, "w") as zf:
+                zf.write(dirname, "subdir")
+
+        with zipfile.ZipFile(TESTFN2, "r") as zf:
+            zinfo = zf.getinfo("subdir/")
+            self.assertEqual(zinfo.date_time, self.SOURCE_DATE_EPOCH_UTC)
+
+    @with_source_date_epoch(epoch=SOURCE_DATE_EPOCH)
+    def test_from_file_with_source_date_epoch(self):
+        with open(TESTFN, "wb") as f:
+            f.write(b"Testing SOURCE_DATE_EPOCH")
+        os.utime(TESTFN, (1767225600, 1767225600))  # 2026-01-01 UTC
+
+        zinfo = zipfile.ZipInfo.from_file(TESTFN, "newer.txt")
+        self.assertEqual(zinfo.date_time, self.SOURCE_DATE_EPOCH_UTC)
+
+    @with_source_date_epoch(epoch=0)
+    def test_write_with_source_date_epoch_before_1980(self):
+        # A SOURCE_DATE_EPOCH before 1980 cannot be represented in a ZIP
+        # file, and is rejected like any other timestamp before 1980.
+        with open(TESTFN, "wb") as f:
+            f.write(b"Testing SOURCE_DATE_EPOCH")
+
+        with zipfile.ZipFile(TESTFN2, "w") as zf:
+            with self.assertRaises(ValueError):
+                zf.write(TESTFN, "file.txt")
+
+        with zipfile.ZipFile(TESTFN2, "w", strict_timestamps=False) as zf:
+            zf.write(TESTFN, "file.txt")
+            self.assertEqual(zf.getinfo("file.txt").date_time,
+                             (1980, 1, 1, 0, 0, 0))
+
+    def test_write_with_empty_source_date_epoch(self):
+        # An empty SOURCE_DATE_EPOCH is treated as unset.
+        with open(TESTFN, "wb") as f:
+            f.write(b"Testing SOURCE_DATE_EPOCH")
+        os.utime(TESTFN, (1767225600, 1767225600))  # 2026-01-01 UTC
+
+        with EnvironmentVarGuard() as env:
+            env['SOURCE_DATE_EPOCH'] = ''
+            with zipfile.ZipFile(TESTFN2, "w") as zf:
+                zf.write(TESTFN, "file.txt")
+
+        with zipfile.ZipFile(TESTFN2, "r") as zf:
+            self.assertEqual(zf.getinfo("file.txt").date_time,
+                             time.localtime(1767225600)[:6])
+
+    def test_write_with_invalid_source_date_epoch(self):
+        # A SOURCE_DATE_EPOCH which is not a whole number of seconds is
+        # rejected, as it is by writestr().
+        with open(TESTFN, "wb") as f:
+            f.write(b"Testing SOURCE_DATE_EPOCH")
+
+        for epoch in ('notanumber', '1735716000.5'):
+            with self.subTest(epoch=epoch):
+                with EnvironmentVarGuard() as env:
+                    env['SOURCE_DATE_EPOCH'] = epoch
+                    with zipfile.ZipFile(TESTFN2, "w") as zf:
+                        with self.assertRaises(ValueError):
+                            zf.write(TESTFN, "file.txt")
+
+    @unittest.skipUnless(hasattr(time, 'tzset'), 'requires time.tzset()')
+    @with_source_date_epoch(epoch=SOURCE_DATE_EPOCH)
+    def test_write_with_source_date_epoch_is_timezone_independent(self):
+        with open(TESTFN, "wb") as f:
+            f.write(b"Testing SOURCE_DATE_EPOCH")
+
+        self.addCleanup(time.tzset)
+        archives = []
+        with EnvironmentVarGuard() as env:
+            for tz in ('UTC', 'EST+05EDT,M3.2.0,M11.1.0', 'JST-9'):
+                env['TZ'] = tz
+                time.tzset()
+                with zipfile.ZipFile(TESTFN2, "w") as zf:
+                    zf.write(TESTFN, "file.txt")
+                with open(TESTFN2, "rb") as f:
+                    archives.append(f.read())
+
+        self.assertEqual(archives[0], archives[1])
+        self.assertEqual(archives[0], archives[2])
+
+    @with_source_date_epoch(epoch=SOURCE_DATE_EPOCH)
+    def test_write_date_time_overrides_source_date_epoch(self):
+        with open(TESTFN, "wb") as f:
+            f.write(b"Testing date_time")
+        date_time = (2000, 6, 15, 12, 30, 0)
+
+        with zipfile.ZipFile(TESTFN2, "w") as zf:
+            zf.write(TESTFN, "file.txt", date_time=date_time)
+
+        with zipfile.ZipFile(TESTFN2, "r") as zf:
+            self.assertEqual(zf.getinfo("file.txt").date_time, date_time)
+
+    def test_from_file_date_time(self):
+        with open(TESTFN, "wb") as f:
+            f.write(b"Testing date_time")
+        date_time = (2000, 6, 15, 12, 30, 0)
+
+        zinfo = zipfile.ZipInfo.from_file(TESTFN, "file.txt",
+                                          date_time=date_time)
+        self.assertEqual(zinfo.date_time, date_time)
+
+    def test_from_file_date_time_struct_time(self):
+        # A time.struct_time (or any sequence of at least six values) is
+        # truncated to the six values stored in the archive.
+        with open(TESTFN, "wb") as f:
+            f.write(b"Testing date_time")
+
+        zinfo = zipfile.ZipInfo.from_file(
+            TESTFN, "file.txt", date_time=time.gmtime(1767225600))
+        self.assertEqual(zinfo.date_time, (2026, 1, 1, 0, 0, 0))
+
+    def test_from_file_date_time_too_short(self):
+        with open(TESTFN, "wb") as f:
+            f.write(b"Testing date_time")
+
+        with self.assertRaises(ValueError):
+            zipfile.ZipInfo.from_file(TESTFN, "file.txt",
+                                      date_time=(2000, 6, 15))
+
+    def test_write_date_time_before_1980(self):
+        with open(TESTFN, "wb") as f:
+            f.write(b"Testing date_time")
+        date_time = (1970, 1, 1, 0, 0, 0)
+
+        with zipfile.ZipFile(TESTFN2, "w") as zf:
+            with self.assertRaises(ValueError):
+                zf.write(TESTFN, "file.txt", date_time=date_time)
+
+        with zipfile.ZipFile(TESTFN2, "w", strict_timestamps=False) as zf:
+            zf.write(TESTFN, "file.txt", date_time=date_time)
+            self.assertEqual(zf.getinfo("file.txt").date_time,
+                             (1980, 1, 1, 0, 0, 0))
 
     def assertTimestampAlmostEqual(self, time1, time2, tolerance):
         import datetime

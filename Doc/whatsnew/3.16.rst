@@ -717,6 +717,14 @@ zipfile
   by the local file entries of removed members.
   (Contributed by Danny Lin in :gh:`51067`.)
 
+* :meth:`ZipFile.write() <zipfile.ZipFile.write>` and
+  :meth:`ZipInfo.from_file() <zipfile.ZipInfo.from_file>` now clamp the
+  modification time of the added file to the :envvar:`SOURCE_DATE_EPOCH`
+  environment variable if it is set, which makes the timestamps of such
+  archives reproducible.  Both also accept a new *date_time* argument to set
+  the timestamp explicitly.
+  (Contributed by Bernhard M. Wiedemann in :gh:`000000`.)
+
 .. Add improved modules above alphabetically, not here at the end.
 
 Optimizations
@@ -939,6 +947,19 @@ that may require changes to your code.
   :exc:`~xml.dom.NotFoundErr` if there is no matching attribute.
   Attributes defaulted in the DTD are no longer omitted when parsing.
   (Contributed by Jason Orendorff and Serhiy Storchaka in :gh:`44871`.)
+
+* If the :envvar:`SOURCE_DATE_EPOCH` environment variable is set,
+  :meth:`zipfile.ZipFile.write` and :meth:`zipfile.ZipInfo.from_file` now
+  clamp the modification time of the added file to it and compute the
+  timestamp in UTC rather than in local time.  Timestamps in archives written
+  by code that already sets this variable therefore change.  A value earlier
+  than 1980-01-01 cannot be represented in a ZIP file and now makes both
+  raise :exc:`ValueError`, unless ``strict_timestamps=False`` is passed
+  (to :class:`~zipfile.ZipFile` or to :meth:`~zipfile.ZipInfo.from_file`);
+  a value that is not a whole number of seconds raises :exc:`ValueError` as
+  well.  Pass the new *date_time* argument to set the timestamp without
+  regard to the environment.
+  (Contributed by Bernhard M. Wiedemann in :gh:`000000`.)
 
 * On Windows, seeking a pipe now fails instead of silently appearing to
   succeed: :func:`os.lseek` and :meth:`~io.IOBase.seek` raise :exc:`OSError`,

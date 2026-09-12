@@ -466,7 +466,7 @@ ZipFile objects
 
 
 .. method:: ZipFile.write(filename, arcname=None, compress_type=None, \
-                          compresslevel=None)
+                          compresslevel=None, *, date_time=None)
 
    Write the file named *filename* to the archive, giving it the archive name
    *arcname* (by default, this will be the same as *filename*, but without a drive
@@ -474,6 +474,12 @@ ZipFile objects
    overrides the value given for the *compression* parameter to the constructor for
    the new entry. Similarly, *compresslevel* will override the constructor if
    given.
+   If given, *date_time* overrides the modification time of *filename*; it is
+   a sequence of at least six values, as described for
+   :attr:`ZipInfo.date_time`.  Otherwise the modification time of *filename*
+   is used, clamped to the :envvar:`SOURCE_DATE_EPOCH` environment variable if
+   that is set; see :meth:`ZipInfo.from_file` for the details, in particular
+   for the effect on the time zone.
    The archive must be open with mode ``'w'``, ``'x'`` or ``'a'``.
 
    .. note::
@@ -505,6 +511,13 @@ ZipFile objects
       a closed ZipFile will raise a :exc:`ValueError`.  Previously,
       a :exc:`RuntimeError` was raised.
 
+   .. versionchanged:: 3.16
+      Added the *date_time* parameter.
+      The modification time is now clamped to the
+      :envvar:`SOURCE_DATE_EPOCH` environment variable if it is set, and
+      timestamps are then computed in UTC, so that the timestamps of
+      archives built from the same files are reproducible.
+
 
 .. method:: ZipFile.writestr(zinfo_or_arcname, data, compress_type=None, \
                              compresslevel=None)
@@ -521,6 +534,11 @@ ZipFile objects
    parameter to the constructor for the new entry, or in the *zinfo_or_arcname*
    (if that is a :class:`ZipInfo` instance). Similarly, *compresslevel* will
    override the constructor if given.
+
+   If *zinfo_or_arcname* is a name and the :envvar:`SOURCE_DATE_EPOCH`
+   environment variable is set, its value is used as the date and time
+   instead of the current one.  (:meth:`write` instead clamps the
+   modification time of the file it is given to that value.)
 
    .. note::
 
@@ -891,7 +909,7 @@ There is one classmethod to make a :class:`ZipInfo` instance for a filesystem
 file:
 
 .. classmethod:: ZipInfo.from_file(filename, arcname=None, *, \
-                                   strict_timestamps=True)
+                                   strict_timestamps=True, date_time=None)
 
    Construct a :class:`ZipInfo` instance for a file on the filesystem, in
    preparation for adding it to a zip file.
@@ -908,6 +926,29 @@ file:
    Similar behavior occurs with files newer than 2107-12-31,
    the timestamp is also set to the limit.
 
+   If *date_time* is given, it is used as the timestamp of the entry instead
+   of the modification time of *filename*.  It is a sequence of at least six
+   values, as described for :attr:`ZipInfo.date_time`; any further values
+   (as in a :class:`time.struct_time`) are ignored.
+
+   Otherwise the modification time of *filename* is used, clamped to the
+   :envvar:`SOURCE_DATE_EPOCH` environment variable if that is set: a file
+   newer than :envvar:`SOURCE_DATE_EPOCH` gets that timestamp, while an older
+   file keeps its own.  *strict_timestamps* applies to the resulting
+   timestamp whichever way it was obtained.
+
+   .. note::
+
+      :envvar:`SOURCE_DATE_EPOCH` is defined as a number of seconds since the
+      epoch in UTC.  When it is set, timestamps are therefore computed in UTC
+      rather than in local time, so that the resulting archive does not depend
+      on the time zone of the machine that built it.  A value earlier than
+      1980-01-01 cannot be represented in a ZIP file, and is rejected like any
+      other timestamp before 1980 (see *strict_timestamps*); a value that is
+      not a whole number of seconds raises :exc:`ValueError`.  See the
+      `SOURCE_DATE_EPOCH specification
+      <https://reproducible-builds.org/docs/source-date-epoch/>`_.
+
    .. versionadded:: 3.6
 
    .. versionchanged:: 3.6.2
@@ -915,6 +956,10 @@ file:
 
    .. versionchanged:: 3.8
       Added the *strict_timestamps* keyword-only parameter.
+
+   .. versionchanged:: 3.16
+      Added the *date_time* keyword-only parameter, and support for
+      :envvar:`SOURCE_DATE_EPOCH`.
 
 
 Instances have the following methods and attributes:

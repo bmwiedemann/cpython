@@ -1,0 +1,6 @@
+:meth:`zipfile.ZipFile.write` and :meth:`zipfile.ZipInfo.from_file` now clamp
+the modification time of the added file to the :envvar:`SOURCE_DATE_EPOCH`
+environment variable if it is set, and accept a new *date_time* argument to
+set the timestamp explicitly.  This makes the timestamps of archives created
+by :meth:`~zipfile.ZipFile.write`, :func:`shutil.make_archive` and
+:mod:`zipapp` reproducible.

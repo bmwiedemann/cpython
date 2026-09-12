@@ -419,6 +419,14 @@ def _sanitize_filename(filename):
         filename = filename.replace(os.altsep, "/")
     return filename
 
+def _get_source_date_epoch():
+    """Return the SOURCE_DATE_EPOCH timestamp, or None if it is not set.
+
+    See https://reproducible-builds.org/docs/source-date-epoch/
+    """
+    source_date_epoch = os.environ.get('SOURCE_DATE_EPOCH')
+    return int(source_date_epoch) if source_date_epoch else None
+
 def _read_local_file_header(fp):
     fheader = fp.read(sizeFileHeader)
     if len(fheader) != sizeFileHeader:
@@ -629,7 +637,8 @@ class ZipInfo:
             extra = extra[ln+4:]
 
     @classmethod
-    def from_file(cls, filename, arcname=None, *, strict_timestamps=True):
+    def from_file(cls, filename, arcname=None, *, strict_timestamps=True,
+                  date_time=None):
         """Construct an appropriate ZipInfo for a file on the filesystem.
 
         filename should be the path to a file or directory on the
@@ -638,13 +647,31 @@ class ZipInfo:
         arcname is the name which it will have within the archive (by
         default, this will be the same as filename, but without a drive
         letter and with leading path separators removed).
+
+        date_time is the timestamp to store for the entry, as a sequence of
+        at least six values (a time.struct_time is accepted).  By default
+        the modification time of the file is used, clamped to
+        SOURCE_DATE_EPOCH if that environment variable is set.
         """
         if isinstance(filename, os.PathLike):
             filename = os.fspath(filename)
         st = os.stat(filename)
         isdir = stat.S_ISDIR(st.st_mode)
-        mtime = time.localtime(st.st_mtime)
-        date_time = mtime[0:6]
+        if date_time is None:
+            # Clamp the timestamp to SOURCE_DATE_EPOCH, which is defined as
+            # a number of seconds since the epoch in UTC, so that archives
+            # built from the same files get reproducible timestamps.
+            source_date_epoch = _get_source_date_epoch()
+            if source_date_epoch is None:
+                date_time = time.localtime(st.st_mtime)[:6]
+            else:
+                mtime = min(st.st_mtime, source_date_epoch)
+                date_time = time.gmtime(mtime)[:6]
+        else:
+            date_time = tuple(date_time)
+            if len(date_time) < 6:
+                raise ValueError("date_time must have at least six values")
+            date_time = date_time[:6]
         if not strict_timestamps and date_time[0] < 1980:
             date_time = (1980, 1, 1, 0, 0, 0)
         elif not strict_timestamps and date_time[0] > 2107:
@@ -676,10 +703,10 @@ class ZipInfo:
         Return self.
         """
         # gh-91279: Set the SOURCE_DATE_EPOCH to a specific timestamp
-        source_date_epoch = os.environ.get('SOURCE_DATE_EPOCH')
+        source_date_epoch = _get_source_date_epoch()
 
-        if source_date_epoch:
-            self.date_time = time.gmtime(int(source_date_epoch))[:6]
+        if source_date_epoch is not None:
+            self.date_time = time.gmtime(source_date_epoch)[:6]
         else:
             self.date_time = time.localtime(time.time())[:6]
 
@@ -2546,9 +2573,13 @@ class ZipFile:
                                    " would require ZIP64 extensions")
 
     def write(self, filename, arcname=None,
-              compress_type=None, compresslevel=None):
+              compress_type=None, compresslevel=None, *, date_time=None):
         """Put the bytes from filename into the archive under the name
-        arcname."""
+        arcname.
+
+        date_time overrides the timestamp taken from the file; see
+        ZipInfo.from_file().
+        """
         if not self.fp:
             raise ValueError(
                 "Attempt to write to ZIP archive that was already closed")
@@ -2558,7 +2589,8 @@ class ZipFile:
             )
 
         zinfo = ZipInfo.from_file(filename, arcname,
-                                  strict_timestamps=self._strict_timestamps)
+                                  strict_timestamps=self._strict_timestamps,
+                                  date_time=date_time)
 
         if zinfo.is_dir():
             zinfo.compress_size = 0
